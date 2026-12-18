@@ -11,8 +11,9 @@ def build_topology_input(masked_image, source_image, components=None, texts=None
     """清理文字及符号画法，恢复有证据的导线，并记录数字框透明化推断。
 
     输入均为既有结果；输出为新图和审计记录。文字外扩默认 1px 用于清理
-    抗锯齿，数字框外扩上限 4px 用于覆盖紧贴数字的小框；密集排列时受
-    字高的四分之一限制。几何清理不会改变 OCR 内容或语义关系。
+    抗锯齿，数字框外扩上限4px且受字高四分之一限制。清理外扩区内经原图
+    与冻结导线图共同证实的窄引线仍予保留；框边和数字残笔不作为导线。
+    几何清理不改变OCR内容或语义关系。
     连接符恢复区域取真实掩膜及 1px 接缝；文字框中的连续直线另按
     原图像素恢复。数字框内部采用有框边/外侧引线证据的透明化推断，
     与原图像素恢复分开记录。所有结果只写入独立导线图。
@@ -35,19 +36,37 @@ def build_topology_input(masked_image, source_image, components=None, texts=None
     for text in texts or []:
         rectangle(erase, text.get('coord', text.get('bbox')), text_padding_px)
     frames = []
+    from .numbered_pin_cleanup import number_frame_cleanup_region, preserve_number_padding_lead
+    # 仅保留冻结图已有的原图引线，不以OCR外扩区本身作为导通证据。
+    frame_ink = ((np.min(source_image, axis=2) if source_image.ndim == 3 else source_image) < 180
+                 if source_image is not None else None)
+    masked_ink = (np.min(masked_image, axis=2) if masked_image.ndim == 3 else masked_image) < 180
+    preserved_number_ink = np.zeros((h, w), np.uint8)
+    number_lead_records = []
     for pair in (chip_resolution or {}).get('pairs', []):
         bbox = pair.get('pin_no_bbox')
         # embedded/declared 框不是数字独立框，不扩大或虚构其子框。
         if pair.get('method') != 'spatial' or not bbox or len(bbox) != 4:
             continue
         padding = min(frame_padding_px, max(1, int(round((bbox[3]-bbox[1])*0.25))))
-        rectangle(erase, bbox, padding)
-        frames.append({'source_bbox':list(bbox),'padding_px':padding})
+        region = number_frame_cleanup_region(frame_ink, bbox, padding)
+        rectangle(erase, region['erase_bbox'], 0)
+        frames.append({'source_bbox': list(bbox), **region})
+        points, evidence = preserve_number_padding_lead(
+            masked_ink, frame_ink, pair, (chip_resolution or {}).get('debug', {}).get('chip_bbox'),
+            region, texts, text_padding_px)
+        if points:
+            for x, y in points:
+                preserved_number_ink[y, x] = 255
+            number_lead_records.append(evidence)
     removed = int(np.count_nonzero((erase>0) & np.any(output<240,axis=2))) if output.ndim==3 else int(np.count_nonzero((erase>0)&(output<240)))
     output[erase>0] = 255
 
     protected, _, terminal_leads, terminal_mask_audit = build_wire_preserving_masks(
         source_image, components, shape=(h,w))
+    keep = (preserved_number_ink > 0) & (protected == 0) & (erase > 0)
+    output[keep] = masked_image[keep]
+    preserved_number_count = int(np.count_nonzero(keep))
     restoration = np.zeros_like(protected)
     for component in components or []:
         category = component.get('category')
@@ -264,6 +283,8 @@ def build_topology_input(masked_image, source_image, components=None, texts=None
                                        remaining_ink_pixels=int(np.count_nonzero(final)),
                                        removed_ink_pixels=int(np.count_nonzero(original & ~final))))
     return output, {'text_cleanup_pixels':removed,'pin_number_frames':frames,
+                    'number_padding_lead_preservation': number_lead_records,
+                    'preserved_number_padding_pixels': preserved_number_count,
                     'isolated_inline_symbols':inline_symbols+unresolved_round,
                     'terminal_mask_preservation': terminal_mask_audit,
                     'pin_relation_chip_bbox':(chip_resolution or {}).get('debug',{}).get('chip_bbox'),
