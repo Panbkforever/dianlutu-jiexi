@@ -25,6 +25,9 @@ ENDPOINT_CATEGORIES = frozenset({'Circle', 'T-shape'})
 FIXED_TWO_PIN = frozenset({'resistor', 'capacitor', 'inductor', 'zener_diode', 'fuse', 'mov', 'motor'})
 SPATIAL_TWO_PIN = FIXED_TWO_PIN | {'diode'}
 SINGLE_PIN = frozenset({'ground', 'Circle', 'T-shape'})
+# 仅单向、双引脚二极管需要正负极；双向击穿二极管及整流桥不按此规则填写。
+POLARIZED_DIODES = frozenset({'diode', 'zener_diode', 'breakdown_diode',
+                             'light_diode', 'photo-diode', 'tunnel_diode'})
 
 # 数字后必须出现 V、VDC 或 ADC（按用户指定文本处理），单位忽略大小写。
 # 区间支持 -、to、~、～，左端可省略单位；保留单值和 12V ~ 的既有格式。
@@ -579,7 +582,7 @@ def arrow_direction_from_image(image, bbox):
 
 
 def load_arrow_source_image(source_path):
-    """读取同图 original 目录中唯一原图；缺图或依赖不可用时方向留空。"""
+    """读取同图唯一灰度原图，供箭头和二极管判形；缺图时返回失败原因。"""
     original_dir = Path(source_path).parent / 'original'
     candidates = sorted(p for p in original_dir.glob('*_original.*')
                         if p.suffix.lower() in ('.png', '.jpg', '.jpeg', '.bmp', '.tif', '.tiff'))
@@ -592,6 +595,127 @@ def load_arrow_source_image(source_path):
                                        'sha256': digest(candidates[0])}
     except (ImportError, OSError, ValueError) as exc:
         return None, {'reason': 'original_image_read_failed', 'error_type': type(exc).__name__}
+
+
+def diode_poles_from_image(component, image):
+    """返回源引脚ID到正负极的映射及证据，不修改引脚编号、接触点或接线。
+
+    输入是单向二极管、两个唯一源接触及同图灰度原图。沿两接触确定的轴线
+    采样两侧成对笔画，拟合实心/空心三角形的宽度渐变，收敛的一端为负极。
+    成对采样限制在器件框内的对称区域，避免LED/光电二极管侧旁小箭头主导。
+    对称双尖端、残缺、尺寸不足等情况不猜测；图像无法判断时仅接受源中
+    已明确给出的一正一负，否则返回空映射和原因，调用方记录警告。
+    """
+    if component.get('category') not in POLARIZED_DIODES:
+        return {}, {'reason': 'excluded_category'}
+    pins = component.get('pins', [])
+    if len(pins) != 2 or any(not p.get('id') for p in pins) or pins[0]['id'] == pins[1]['id']:
+        return {}, {'reason': 'missing_or_nonunique_two_pins'}
+    explicit = {p['id']: p.get('pole') for p in pins}
+
+    def unresolved(reason, **evidence):
+        if set(explicit.values()) == {'+', '-'}:
+            return explicit, {'reason': 'source_explicit_poles', 'image_reason': reason, **evidence}
+        return {}, {'reason': reason, **evidence}
+
+    if image is None:
+        return unresolved('original_image_unavailable')
+    points = []
+    for pin in pins:
+        try:
+            contacts = {point(q['point']) for q in pin.get('contacts', []) if q.get('point') is not None}
+        except (TypeError, ValueError, OverflowError):
+            return unresolved('invalid_source_contacts')
+        if len(contacts) != 1:
+            return unresolved('missing_or_multiple_source_contacts')
+        points.append(next(iter(contacts)))
+    p, q = points
+    dx, dy = q[0] - p[0], q[1] - p[1]
+    length = math.hypot(dx, dy)
+    # 接触间距单位为原图像素；小于5像素无法提供足够的轴向采样点。
+    if length < 5:
+        return unresolved('contacts_too_close', contact_points=list(map(xy, points)))
+    ux, uy = dx / length, dy / length
+    vx, vy = -uy, ux
+    cx, cy = (p[0] + q[0]) / 2, (p[1] + q[1]) / 2
+    box = component.get('bbox', [])
+    if not isinstance(box, (list, tuple)) or len(box) != 4 or not all(math.isfinite(v) for v in box):
+        return unresolved('invalid_bbox')
+    corners = [(x - cx, y - cy) for x in (box[0], box[2]) for y in (box[1], box[3])]
+    along = [x * ux + y * uy for x, y in corners]
+    across = [x * vx + y * vy for x, y in corners]
+    start = math.ceil(max(min(along), -length / 2))
+    end = math.floor(min(max(along), length / 2))
+    radius = math.floor(min(max(across), -min(across)))
+    # 对称半宽至少3像素、轴向至少6个采样；任一尺度超过512像素保守留空，
+    # 防止错误大框将文字/其它器件纳入判形，同时限制采样和拟合开销。
+    if radius < 3 or end - start < 5 or max(radius, end - start) > 512:
+        return unresolved('crop_too_small_or_large', axial_span=end-start, symmetric_radius=radius)
+    pixels = image.load()
+
+    def ink(a, r):
+        x, y = round(cx + a * ux + r * vx), round(cy + a * uy + r * vy)
+        # 灰度阈值150适用于本项目浅色背景；横向±1像素容忍栅格抖动及线宽差。
+        return (0 <= x < image.width and 0 <= y < image.height
+                and box[0] <= x <= box[2] and box[1] <= y <= box[3]
+                and pixels[x, y] < 150)
+
+    profile = []
+    for a in range(start, end + 1):
+        paired = [r for r in range(1, radius + 1)
+                  if any(ink(a, -r + d) for d in (-1, 0, 1))
+                  and any(ink(a, r + d) for d in (-1, 0, 1))]
+        profile.append(max(paired, default=0))
+    # 拟合区间至少5点及可用尺度的20%，宽度变化至少3像素及峰值的20%；
+    # 排除中心细导线和阴极横杠的短突变，不将某一引脚编号固定视为负极。
+    minimum = max(5, math.ceil(min(len(profile), 2 * radius) * .2))
+    amplitude = max(3, max(profile) * .2)
+    sums, squares, weighted = [0], [0], [0]
+    for i, value in enumerate(profile):
+        sums.append(sums[-1] + value)
+        squares.append(squares[-1] + value * value)
+        weighted.append(weighted[-1] + i * value)
+    best = {}
+    for lo in range(len(profile) - minimum + 1):
+        low, high = float('inf'), 0
+        for hi in range(lo + 1, len(profile) + 1):
+            value = profile[hi - 1]
+            low, high = min(low, value), max(high, value)
+            if low <= 2:
+                break
+            n = hi - lo
+            if n < minimum or high - low < amplitude:
+                continue
+            total = sums[hi] - sums[lo]
+            sxx = n * (n * n - 1) / 12
+            syy = squares[hi] - squares[lo] - total * total / n
+            sxy = weighted[hi] - weighted[lo] - (lo + hi - 1) / 2 * total
+            r2 = sxy * sxy / (sxx * syy) if syy > 0 else 0
+            slope = sxy / sxx
+            # R²>=0.88要求稳定的三角侧边渐变；斜率单位为像素/像素，
+            # 0.15～3排除近乎平行笔画及突跳。阈值为本批图像验证的保守初值。
+            if r2 < .88 or not .15 <= abs(slope) <= 3:
+                continue
+            tip = start + (lo + hi - 1) / 2 - total / n / slope
+            if not start - radius * .2 <= tip <= end + radius * .2:
+                continue
+            negative = 0 if slope > 0 else 1
+            candidate = {'negative_pin_id': pins[negative]['id'], 'range': [start+lo, start+hi-1],
+                         'slope': slope, 'r2': r2, 'score': n * (high-low) * r2,
+                         'estimated_tip_point': [cx+tip*ux, cy+tip*uy]}
+            if negative not in best or candidate['score'] > best[negative]['score']:
+                best[negative] = candidate
+    candidates = sorted(best.values(), key=lambda c: -c['score'])
+    evidence = {'contact_points': list(map(xy, points)), 'axis_unit': [ux, uy],
+                'profile_start': start, 'paired_radius_profile': profile, 'candidates': candidates}
+    if not candidates:
+        return unresolved('no_triangle_taper', **evidence)
+    # 两个相反尖端得分接近（次高>=最高的65%）时不任取一端，防止双向图形误填。
+    if len(candidates) > 1 and candidates[1]['score'] >= candidates[0]['score'] * .65:
+        return unresolved('conflicting_triangle_tapers', **evidence)
+    negative_id = candidates[0]['negative_pin_id']
+    return {pin['id']: '-' if pin['id'] == negative_id else '+' for pin in pins}, {
+        'reason': 'paired_triangle_edges', **evidence}
 
 
 def network_endpoint_wire_axis(component, source_terminals, debug_terminals, physical_nets,
@@ -1211,7 +1335,7 @@ def convert(source_path):
     hashes = {str(p): digest(p) for p in (source_path, debug_path)}
     warnings, errors = [], []
     audit = {'source_files_sha256': hashes, 'warnings': warnings, 'errors': errors,
-             'conversion_rules_version': '20261218.v23_terminal_note_merge',
+             'conversion_rules_version': '20261218.v24_diode_polarity',
              'pending_policy_decisions': [],
              'circle_power_reference_policy': '电源/接地 Circle 的连接端点统一使用 #PWRxx.1，与对象 ref 和单引脚 number 对应',
              'junction_policy': '仅将源 topology_objects 中的连接点逐一映射为 JD；分区、自由端点和闭环不生成对象',
@@ -1227,6 +1351,8 @@ def convert(source_path):
              'connection_mapping': [], 'label_mapping': [], 'endpoint_reclassifications': [],
              'terminal_note_policy': '同一源端点的补充说明合并到已有单脚电源/接地；核实归属及锚点，不新增对象或连接，证据不足待复核',
              'terminal_note_merges': [],
+             'diode_polarity_policy': '单向双引脚二极管按原图三角尖端为负极、另一端为正极；按源引脚ID映射，不改编号和连接；排除diac_diode及整流桥',
+             'diode_polarity_mappings': [],
              'endpoint_text_policy': 'Circle 与 T-shape 有文本按文本判类；无文本转网络名称，继承源芯片引脚名称或明确上游编号，多引脚选择唯一直线连接，否则 unknown；arrow 规则不变',
              'unnamed_endpoint_name_mappings': [],
              'arrow_direction_policy': '原图尖头判断左右上下及双向写入 value；可靠轴向写入 direction，position 保存源箭头框；证据不足时方向留空',
@@ -1260,6 +1386,13 @@ def convert(source_path):
     else:
         arrow_image, arrow_image_info = None, {'reason': 'no_arrows'}
     audit['arrow_direction_image'] = arrow_image_info
+    diode_components = [c for c in source['components'] if c['category'] in POLARIZED_DIODES]
+    if diode_components:
+        diode_image, diode_image_info = ((arrow_image, arrow_image_info) if arrow_names
+                                        else load_arrow_source_image(source_path))
+    else:
+        diode_image, diode_image_info = None, {'reason': 'no_polarized_diodes'}
+    audit['diode_polarity_image'] = diode_image_info
     arrow_counts = Counter(v['name'] for v in arrow_names.values())
     # 箭头同名时使用后缀区分引用，value 始终保留最终文本，不改变物理连接。
     occupied = label_names | explicit_refs | set(endpoint_relabels.values()) | set(arrow_counts)
@@ -1426,6 +1559,17 @@ def convert(source_path):
                                             'ref_source': 'bound_reference' if names and prefix != '#PWR' else 'generated', 'connection_reference': endpoint_ref,
                                             'source_category': c['category'], 'source_text_attributes': attrs})
         source_pins = list(c.get('pins', []))
+        diode_poles, polarity_record = {}, None
+        if c['category'] in POLARIZED_DIODES:
+            diode_poles, polarity_evidence = diode_poles_from_image(c, diode_image)
+            polarity_record = {'source_id': c['id'], 'source_category': c['_source_category'],
+                               'ref': ref, 'source_bbox': list(c['bbox']), 'evidence': polarity_evidence,
+                               'status': 'mapped' if diode_poles else 'unresolved', 'pin_mappings': []}
+            audit['diode_polarity_mappings'].append(polarity_record)
+            if not diode_poles:
+                warnings.append({'type': 'diode_polarity_unresolved', 'component_id': c['id'],
+                                 'ref': ref, 'reason': polarity_evidence['reason'],
+                                 'detail': '缺少可靠的源极性或三角尖端证据，不按编号猜测正负极'})
         required = 2 if c['category'] in FIXED_TWO_PIN else 1 if c['category'] in SINGLE_PIN else None
         if required is not None:
             if len(source_pins) > required:
@@ -1478,11 +1622,20 @@ def convert(source_path):
             if len(ps) > 1:
                 errors.append({'type': 'multiple_pin_anchors', 'pin_id': p['id'], 'points': list(map(xy, ps))})
             coord = ps[0] if ps else None
-            pole = p.get('pole') or ''
+            pole = diode_poles.get(p.get('id'), p.get('pole') or '')
+            if c['category'] in POLARIZED_DIODES and pole not in {'+', '-'}:
+                pole = ''
+            if p.get('pole') in {'+', '-'} and pole != p['pole']:
+                warnings.append({'type': 'diode_source_polarity_conflict', 'source_pin_id': p.get('id'),
+                                 'source_pole': p['pole'], 'target_pole': pole,
+                                 'detail': '原图三角尖端证据与已有源极性冲突，按原图填写并记录差异'})
             target_pin = {'number': number, 'name': str(p.get('name') or ''), 'pole': str(pole),
                           'sequence': str(p['number']) if printed else '', 'position': '', 'x_y': []}
             obj['pins'].append(target_pin)
             endpoint = f'{endpoint_ref}.{number}'
+            if polarity_record is not None:
+                polarity_record['pin_mappings'].append({'source_pin_id': p.get('id'),
+                                                       'target_endpoint': endpoint, 'pole': str(pole)})
             if not p.get('_placeholder'):
                 pin_map[p['id']] = endpoint
             if coord:
@@ -2108,6 +2261,8 @@ def convert(source_path):
         'network_labels': sum(c['type'] == '网络名称' for c in components),
         'terminal_annotation_objects': len(audit['label_mapping']),
         'merged_terminal_notes': len(audit['terminal_note_merges']),
+        'diodes_with_mapped_polarity': sum(m['status'] == 'mapped' for m in audit['diode_polarity_mappings']),
+        'diodes_with_unresolved_polarity': sum(m['status'] == 'unresolved' for m in audit['diode_polarity_mappings']),
         'terminal_annotation_labels': sum(m['type'] == '网络名称' for m in audit['label_mapping']),
         'reclassified_endpoint_labels': len(audit['endpoint_reclassifications']),
         'evidenced_contacts': len(audit['evidenced_contact_mappings']),
