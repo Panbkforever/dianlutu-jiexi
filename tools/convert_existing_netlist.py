@@ -1324,7 +1324,7 @@ def convert(source_path):
     if not debug_path.exists():
         raise ValueError('缺少同图 new_netlist_debug.json，无法核实完整分支和源终端')
     source, debug = load(source_path), load(debug_path)
-    # Use the base category internally while preserving the predicted subtype.
+    # 内部按总类别执行转换，原始细分类别仅供审计，不写入目标网表。
     for component in source.get('components', []):
         category = component.get('category')
         if isinstance(category, str):
@@ -1335,7 +1335,7 @@ def convert(source_path):
     hashes = {str(p): digest(p) for p in (source_path, debug_path)}
     warnings, errors = [], []
     audit = {'source_files_sha256': hashes, 'warnings': warnings, 'errors': errors,
-             'conversion_rules_version': '20261218.v24_diode_polarity',
+             'conversion_rules_version': '20261218.v25_no_target_category',
              'pending_policy_decisions': [],
              'circle_power_reference_policy': '电源/接地 Circle 的连接端点统一使用 #PWRxx.1，与对象 ref 和单引脚 number 对应',
              'junction_policy': '仅将源 topology_objects 中的连接点逐一映射为 JD；分区、自由端点和闭环不生成对象',
@@ -1468,7 +1468,6 @@ def convert(source_path):
             value = info['name'] + (f'({arrow_direction})' if arrow_direction else '')
             # 网络名称无引脚；内部锚点仍来自源箭头接触，维持原路径与连通关系。
             obj = add_component(ref, '网络名称', value, c['bbox'], direction=axis)
-            obj['category'] = c['_source_category']
             source_pins = c.get('pins', [])
             contacts = [q for pin in source_pins for q in pin.get('contacts', [])]
             coords = list(dict.fromkeys(point(q['point']) for q in contacts if q.get('point') is not None))
@@ -1546,12 +1545,6 @@ def convert(source_path):
                 bbox = [min(b[0] for b in text_boxes), min(b[1] for b in text_boxes),
                         max(b[2] for b in text_boxes), max(b[3] for b in text_boxes)]
         obj = add_component(ref, typ, value, bbox)
-        if c.get('category') == 'chip':
-            obj['category'] = 'chip'
-        elif (c.get('_source_category') != c.get('category')
-              or (c.get('category') in TYPE_MAP
-                  and c.get('category') not in ENDPOINT_CATEGORIES)):
-            obj['category'] = c['_source_category']
         original_ref, ref = ref, obj['ref']
         endpoint_ref = ref
         component_map[c['id']] = endpoint_ref

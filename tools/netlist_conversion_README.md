@@ -1,6 +1,6 @@
 # 网表转换模块
 
-本文依据 AutoDL 项目 `/root/autodl-tmp/pcb_extract_copy/tools/convert_existing_netlist.py` 编写。核对日期：2026-12-18；脚本 SHA-256：`959d59b5ee1ca6df17fc0ed72c7a86af64d7e2318eda99a506bf444420b90f7c`；审计记录中的规则版本为 `20261218.v24_diode_polarity`。脚本变化后应重新核对本文。
+本文依据 AutoDL 项目 `/root/autodl-tmp/pcb_extract_copy/tools/convert_existing_netlist.py` 编写。核对日期：2026-12-18；脚本 SHA-256：`008a4ea5adcd9d28c3b72250828d75272ae112d03c533bd227cce80bb32babab`；审计记录中的规则版本为 `20261218.v25_no_target_category`。脚本变化后应重新核对本文。
 
 ## 职责与输入
 
@@ -27,6 +27,8 @@ cd /root/autodl-tmp/pcb_extract_copy
 主流程调用与独立命令的输出保护不同：`export_netlist()` 在指定的单图输出目录中，会先删除本转换器的旧 `netlist.json`、`netlist.needs_review.json`、`conversion_audit.json`、`conversion_error.json` 和 `route_preview.svg`，然后重新生成；它不会覆盖两个源 JSON。处理已有结果前必须使用独立输出目录，避免覆盖原转换产物。
 
 ## 对象、文本和引脚
+
+转换后的主网表（包括待复核候选网表）不包含 `category` 字段。对象类型通过 `type` 表达；原网表及独立审计文件中的来源类别继续保留，用于转换与追溯。
 
 - 源器件按类别映射为目标 `components`，保留对应关系于审计记录。普通器件优先使用已绑定的位号；无位号时生成组织用编号。
 - Circle 与 T-shape 有文本时按完整关键词、数字电压格式或包含 `supply` 的规则映射为电源、地或网络名称，全部忽略大小写；没有文本时转为网络名称，从原网表连接的芯片引脚继承名称，没有名称时使用明确的上游引脚编号。多个芯片引脚只选唯一直线连接者，无法确定时写 `unknown`，具体见下文。arrow 转为无引脚网络名称，沿用原名称继承规则。除 `supply` 按包含关系匹配外，关键词及电压格式均完整匹配已有文本。同一端点同时出现电源和接地证据时记录错误并待复核。
@@ -108,7 +110,7 @@ T-shape 和 Circle 使用相同判类规则：电源关键词或电压格式对�
 
 ## 规则整合来源
 
-转换规则来自用户提供的v22脚本与本说明，保留当前79类映射与细分类别字段。arrow1/arrow2/arrow3及double_arrow1/double_arrow2均使用上述箭头网络名称和原图方向规则；category保留原始细分类别，双向类别不直接强制写IO，方向仍以原图证据为准。
+转换规则来自用户提供的v22脚本与本说明，保留当前79类映射。arrow1/arrow2/arrow3及double_arrow1/double_arrow2均使用上述箭头网络名称和原图方向规则；原始细分类别仅在转换内部与审计中使用，目标网表不输出 `category`。双向类别不直接强制写IO，方向仍以原图证据为准。
 
 提供的原脚本SHA-256：`8c6f8b3c8c5813b1906324111c0be81b2c365e83b27ac906b61027c841c119dc`。
 
@@ -120,9 +122,9 @@ T-shape 和 Circle 使用相同判类规则：电源关键词或电压格式对�
 
 本次补齐42个总类别的类型与前缀，共覆盖79个模型类别中的73个；另外6个类别属于暂缓处理的两个系列：`ntc_voltage_resistor`、`ntc_voltage_resistor1`，以及 `pulse_transformer`、`pulse_transformer1`、`pulse_transformer_1`、`pulse_transformer_2`。它们维持此前行为，不按文字区分压敏/热敏，也不合并变压器部件。
 
-芯片 category 统一为 chip；其他已映射的普通器件明确输出原始细分类别，包括没有数字后缀的 nmos、speaker 等。Circle/T-shape 的已有语义转换规则不变。
+原网表的芯片及其他器件 `category` 用于内部类型适配；转换后的所有对象均不输出 `category`，包括芯片、普通器件及箭头转换的网络名称。中文 `type` 与 Circle/T-shape 的已有语义转换规则保持不变。
 
-类别适配层只负责类型名称、缺失位号的编号前缀和类别字段的保存。转换规则采用本文上述v22规则，包括普通双脚编号、箭头/端点取名和路径衔接；检测、阈值、OCR、文字绑定、引脚匹配及上游导线拓扑不变。NMOS等器件只导出现有源引脚，不补G/D/S；connector_ point/connector_jumper只增加名称映射，不改变其上游拓扑身份。
+类别适配层只负责内部类型识别、目标类型名称及缺失位号的编号前缀；不向目标对象添加类别字段。转换规则采用本文上述v22规则，包括普通双脚编号、箭头/端点取名和路径衔接；检测、阈值、OCR、文字绑定、引脚匹配及上游导线拓扑不变。NMOS等器件只导出现有源引脚，不补G/D/S；connector_ point/connector_jumper只增加名称映射，不改变其上游拓扑身份。
 
 |内部总类别|基础TYPE_MAP名称|普通器件缺少位号时的前缀|
 |---|---|---|
