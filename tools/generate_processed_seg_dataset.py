@@ -14,6 +14,14 @@
 
 from __future__ import annotations
 
+import sys as _endpoint_sys
+from pathlib import Path as _EndpointPath
+_endpoint_root = str(_EndpointPath(__file__).resolve().parents[1])
+if _endpoint_root not in _endpoint_sys.path:
+    _endpoint_sys.path.insert(0, _endpoint_root)
+from endpoint_categories import (ENDPOINT_CATEGORIES as SYMBOL_ENDPOINT_CATEGORIES, CIRCLE_CATEGORIES, endpoint_category)
+
+
 import argparse
 import csv
 import json
@@ -391,9 +399,10 @@ def unique_ocr_polygons(text_results: Sequence[Dict[str, Any]], width: int, heig
 
 
 def endpoint_predictions(model: Any, image: np.ndarray, conf: float, iou: float, device: str) -> List[Dict[str, Any]]:
-    """执行一次端点检测，返回裁剪后的 triend/circlend 框。"""
+    """执行一次端点检测，按模型类别名返回全部端点框。"""
     height, width = image.shape[:2]
-    names = {0: "triend", 1: "circlend"}
+    names = model.names
+    names = names if isinstance(names, dict) else dict(enumerate(names))
     detections: List[Dict[str, Any]] = []
     results = model.predict(
         source=image,
@@ -412,7 +421,7 @@ def endpoint_predictions(model: Any, image: np.ndarray, conf: float, iou: float,
             boxes.xyxy.cpu().numpy(), boxes.cls.cpu().numpy(), boxes.conf.cpu().numpy()
         ):
             class_id = int(class_value)
-            if class_id not in names:
+            if class_id not in names or endpoint_category(names[class_id]) not in SYMBOL_ENDPOINT_CATEGORIES:
                 continue
             # 与 utils/image_processor.py 当前逻辑保持一致，四个坐标均直接取 int。
             x1, y1, x2, y2 = map(int, box)
@@ -573,7 +582,7 @@ def build_removal_masks(
         cv2.fillPoly(text_mask, [polygon.astype(np.int32)], 255)
     for endpoint in endpoints:
         x1, y1, x2, y2 = endpoint["bbox"]
-        if endpoint.get("class_name") == "circlend":
+        if endpoint_category(endpoint.get("class_name")) in CIRCLE_CATEGORIES:
             center = ((x1 + x2) // 2, (y1 + y2) // 2)
             axes = (max(1, (x2 - x1) // 2), max(1, (y2 - y1) // 2))
             cv2.ellipse(endpoint_mask, center, axes, 0, 0, 360, 255, -1)
@@ -919,7 +928,7 @@ def process_one(
             cv2.fillPoly(connector_mask, [points.astype(np.int32)], 255)
     endpoint_data = [
         {
-            "category": "Circle" if item.get("class_name") == "circlend" else "T-shape",
+            "category": endpoint_category(item["class_name"]),
             "bbox": item["bbox"],
             "bbox_coords": item["bbox"],
             "conf": item.get("confidence", 0.0),

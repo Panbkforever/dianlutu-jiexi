@@ -2,6 +2,14 @@
 """仅转换已有识别结果；不导入主流程、不加载模型、不修改输入文件。"""
 from __future__ import annotations
 
+import sys as _endpoint_sys
+from pathlib import Path as _EndpointPath
+_endpoint_root = str(_EndpointPath(__file__).resolve().parents[1])
+if _endpoint_root not in _endpoint_sys.path:
+    _endpoint_sys.path.insert(0, _endpoint_root)
+from endpoint_categories import (ENDPOINT_CATEGORIES as SYMBOL_ENDPOINT_CATEGORIES)
+
+
 import argparse
 from collections import Counter, defaultdict, deque
 from copy import deepcopy
@@ -21,10 +29,10 @@ POWER_KEYWORDS = {
 }
 GND_KEYWORDS = {'GND', 'GNDA', 'GNDD', 'AGND', 'DGND', 'VSS', 'AVSS'}
 POWER_TEXT_RULES = frozenset({'power_keyword', 'voltage_text', 'supply_text'})
-ENDPOINT_CATEGORIES = frozenset({'Circle', 'T-shape'})
+ENDPOINT_CATEGORIES = SYMBOL_ENDPOINT_CATEGORIES
 FIXED_TWO_PIN = frozenset({'resistor', 'capacitor', 'inductor', 'zener_diode', 'fuse', 'mov', 'motor'})
 SPATIAL_TWO_PIN = FIXED_TWO_PIN | {'diode'}
-SINGLE_PIN = frozenset({'ground', 'Circle', 'T-shape'})
+SINGLE_PIN = ENDPOINT_CATEGORIES | {'ground'}
 # 仅单向、双引脚二极管需要正负极；双向击穿二极管及整流桥不按此规则填写。
 POLARIZED_DIODES = frozenset({'diode', 'zener_diode', 'breakdown_diode',
                              'light_diode', 'photo-diode', 'tunnel_diode'})
@@ -829,6 +837,7 @@ TYPE_MAP = {
     # Deferred: ntc_voltage_resistor needs text disambiguation;
     # pulse_transformer includes separately annotated parts requiring merging.
 }
+TYPE_MAP.update({name: ('电源符号', '#PWR') for name in ENDPOINT_CATEGORIES})
 
 
 def text_symbol_type(text):
@@ -1335,7 +1344,7 @@ def convert(source_path):
     hashes = {str(p): digest(p) for p in (source_path, debug_path)}
     warnings, errors = [], []
     audit = {'source_files_sha256': hashes, 'warnings': warnings, 'errors': errors,
-             'conversion_rules_version': '20261218.v25_no_target_category',
+             'conversion_rules_version': '20261218.v25_endpoint12',
              'pending_policy_decisions': [],
              'circle_power_reference_policy': '电源/接地 Circle 的连接端点统一使用 #PWRxx.1，与对象 ref 和单引脚 number 对应',
              'junction_policy': '仅将源 topology_objects 中的连接点逐一映射为 JD；分区、自由端点和闭环不生成对象',

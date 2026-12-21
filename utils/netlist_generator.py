@@ -5,6 +5,9 @@
 仅收纳文本保留在归属记录中，但不能作为任何语义字段的生成证据。
 """
 
+from endpoint_categories import (ENDPOINT_CATEGORIES as SYMBOL_ENDPOINT_CATEGORIES)
+
+
 from copy import deepcopy
 import json
 import re
@@ -1451,7 +1454,7 @@ class NetlistGenerator:
         text_results, matches = prepare_downstream_text_inputs(text_results, matches)
         endpoint_matches = {
             (_bbox_key(m['component']['bbox']), m['component'].get('category')): m.get('matched_texts', [])
-            for m in matches if m.get('component', {}).get('category') in {'T-shape', 'Circle'}
+            for m in matches if m.get('component', {}).get('category') in SYMBOL_ENDPOINT_CATEGORIES
         }
         if endpoint_data is None:
             endpoint_data = []

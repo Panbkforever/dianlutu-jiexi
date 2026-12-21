@@ -3,6 +3,9 @@
 仅恢复原图可达路径，不跨真正空白，不修改器件类别或引脚语义。
 接触入口从原图外侧线迹生成，文字框不能充当导通证据。
 """
+
+from endpoint_categories import (ENDPOINT_CATEGORIES as SYMBOL_ENDPOINT_CATEGORIES)
+
 from dataclasses import asdict, dataclass
 import heapq
 from math import hypot
@@ -325,7 +328,7 @@ class LocalEvidenceRepair:
         two_pin={'resistor','capacitor','inductor','diode','zener_diode','fuse','motor','varistor','mov'}
         audit['component_slot_budgets']={str(i):max(0,(2 if c.get('category') in two_pin else 1)-baseline_slots.get(i,0))
                                         for i,c in enumerate(components)
-                                        if c.get('category') in two_pin|{'ground','Circle','T-shape','arrow'}}
+                                        if c.get('category') in two_pin|SYMBOL_ENDPOINT_CATEGORIES|{'ground','arrow'}}
         candidates=[]
         seen=set()
         destinations=set()

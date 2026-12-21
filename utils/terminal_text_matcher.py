@@ -1,6 +1,9 @@
 """在导线拓扑完成后，为未归属文本补充端点标注，不修改电气成员关系。"""
 from __future__ import annotations
 
+from endpoint_categories import (ENDPOINT_CATEGORIES as SYMBOL_ENDPOINT_CATEGORIES)
+
+
 import hashlib
 import math
 import re
@@ -37,7 +40,7 @@ class TerminalTextMatcher:
     不参与电气网络推断，既有器件属性、引脚语义和网络成员全部保持不变。
     """
 
-    PORT_CATEGORIES = {'arrow', 'Circle', 'T-shape'}
+    PORT_CATEGORIES = SYMBOL_ENDPOINT_CATEGORIES | {'arrow'}
 
     @staticmethod
     def _voltage_qualifier(content):

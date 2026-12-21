@@ -1,3 +1,5 @@
+from endpoint_categories import (CIRCLE_CATEGORIES)
+
 import cv2
 import numpy as np
 from ultralytics import YOLO
@@ -251,12 +253,10 @@ class ImageProcessor:
         # ── 步骤1: 端点检测 (T形 + 圆形) —— 在去除文本/元件之前 ──
         endpoint_boxes = []  # 存储要移除的端点框
         endpoint_data = []   # 存储端点数据，用于后续连接关系分析
-        t_shape_count = 0
-        circle_count = 0
         
         if enable_endpoint_detection:
             try:
-                from .endpoint_detector import detect_endpoints, get_background_color_advanced as ep_bg_color
+                from .endpoint_detector import detect_endpoints, endpoint_result_payload
                 
                 # 在原始图像上检测端点
                 import torch
@@ -274,44 +274,20 @@ class ImageProcessor:
                     endpoint_model=self._endpoint_model,
                 )
                 
-                t_shape_count = len(endpoint_result['t_shapes'])
-                circle_count = len(endpoint_result['circles'])
-                
-                # 收集所有端点检测框，加入待移除列表
-                for t in endpoint_result['t_shapes']:
-                    bbox = (t['x1'], t['y1'], t['x2'], t['y2'])
+                # All model classes share the existing endpoint processing path.
+                for ep in endpoint_result['endpoints']:
+                    bbox = (ep['x1'], ep['y1'], ep['x2'], ep['y2'])
                     endpoint_boxes.append({
-                        'x1': t['x1'], 'y1': t['y1'],
-                        'x2': t['x2'], 'y2': t['y2'],
-                        'type': 'T-shape',
-                        'conf': t['conf']
+                        'x1': ep['x1'], 'y1': ep['y1'], 'x2': ep['x2'], 'y2': ep['y2'],
+                        'type': ep['category'], 'conf': ep['conf'],
                     })
-                    # 将T形作为元件加入列表，用于连接关系匹配
                     endpoint_data.append({
-                        'category': 'T-shape',
-                        'bbox': bbox,
-                        'conf': t['conf'],
-                        'segmentation': []  # 端点没有分割掩码
+                        'category': ep['category'], 'bbox': bbox, 'conf': ep['conf'],
+                        'segmentation': [], 'source_class_id': ep['class_id'],
+                        'source_class_name': ep['class_name'],
                     })
-                    
-                for c in endpoint_result['circles']:
-                    bbox = (c['x1'], c['y1'], c['x2'], c['y2'])
-                    endpoint_boxes.append({
-                        'x1': c['x1'], 'y1': c['y1'],
-                        'x2': c['x2'], 'y2': c['y2'],
-                        'type': 'Circle',
-                        'conf': c['conf']
-                    })
-                    # 将圆形作为元件加入列表，用于连接关系匹配
-                    endpoint_data.append({
-                        'category': 'Circle',
-                        'bbox': bbox,
-                        'conf': c['conf'],
-                        'segmentation': []  # 端点没有分割掩码
-                    })
-                
-                print(f"  端点检测完成: {t_shape_count} 个T形, {circle_count} 个圆形")
-                
+                print(f"  端点检测完成: {len(endpoint_data)} 个，{endpoint_result['class_counts']}")
+
                 # 保存端点检测标注图（在去除之前的原始图上）
                 endpoints_dir = output_path / "endpoints"
                 endpoints_dir.mkdir(exist_ok=True)
@@ -324,11 +300,7 @@ class ImageProcessor:
                 print(f"  端点标注图已保存: {annotated_path}")
                 
                 # 保存JSON结果
-                result_data = {
-                    't_shapes': endpoint_result['t_shapes'],
-                    'circles': endpoint_result['circles'],
-                    'image': image_filename
-                }
+                result_data = endpoint_result_payload(endpoint_result, image_filename)
                 json_path = endpoints_dir / f"{image_filename}_endpoints.json"
                 with open(json_path, 'w', encoding='utf-8') as f:
                     json.dump(result_data, f, indent=2, ensure_ascii=False)
@@ -349,7 +321,7 @@ class ImageProcessor:
             y2 = max(0, min(int(ep_box['y2']), height))
             if x2 <= x1 or y2 <= y1:
                 continue
-            if ep_box['type'] == 'Circle':
+            if ep_box['type'] in CIRCLE_CATEGORIES:
                 center = ((x1 + x2) // 2, (y1 + y2) // 2)
                 axes = (max(1, (x2 - x1) // 2), max(1, (y2 - y1) // 2))
                 cv2.ellipse(endpoint_mask, center, axes, 0, 0, 360, 255, -1)

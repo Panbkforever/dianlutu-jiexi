@@ -1,3 +1,5 @@
+from endpoint_categories import (ENDPOINT_CATEGORIES as SYMBOL_ENDPOINT_CATEGORIES)
+
 import numpy as np
 import cv2
 from typing import List, Dict, Tuple
@@ -31,7 +33,7 @@ CATEGORY_MAP = {
 }
 
 # 箭头参与直接文本归属；端点名称角色及单文本容量由绑定后端共同约束。
-ENDPOINT_CATEGORIES = {"T-shape", "Circle", "arrow"}
+ENDPOINT_CATEGORIES = SYMBOL_ENDPOINT_CATEGORIES | {"arrow"}
 # 可视化颜色配置
 COLOR_MAP = {
     "chip": (0, 128, 255), "capacitor": (0, 255, 0), "resistor": (255, 0, 0),

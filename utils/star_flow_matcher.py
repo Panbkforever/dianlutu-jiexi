@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from endpoint_categories import (ENDPOINT_CATEGORIES as SYMBOL_ENDPOINT_CATEGORIES)
+
+
 import math
 import re
 from dataclasses import dataclass
@@ -17,7 +20,7 @@ from .star_joint_semantics import consumes_value_slot, parse_text_features
 ROLE_NAMES = ("reference", "value", "auxiliary")
 
 # 端点也是可绑定的图形对象；导线连接点 line_connector 不在此集合中。
-ENDPOINT_CATEGORIES = {"T-shape", "Circle", "arrow"}
+ENDPOINT_CATEGORIES = SYMBOL_ENDPOINT_CATEGORIES | {"arrow"}
 
 TEXT_TO_COMPONENT = {
     "芯片型号": "chip",

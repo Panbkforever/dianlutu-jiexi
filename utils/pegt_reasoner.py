@@ -1,5 +1,8 @@
 """模块说明：pegt_reasoner相关处理逻辑。"""
 
+from endpoint_categories import (ENDPOINT_CATEGORIES as SYMBOL_ENDPOINT_CATEGORIES, CIRCLE_CATEGORIES)
+
+
 from itertools import combinations
 from math import hypot, sqrt
 from typing import Dict, List, Optional, Tuple
@@ -687,7 +690,7 @@ class PinBoundaryAssigner:
     @staticmethod
     def _capacity(component):
         category = component.get("category", "")
-        if category in {"ground", "Circle", "T-shape", "arrow"}:
+        if category in (SYMBOL_ENDPOINT_CATEGORIES | {"ground", "arrow"}):
             return 1
         if category in PinBoundaryAssigner.FIXED_TWO_PIN:
             return 2
@@ -751,7 +754,7 @@ class PinBoundaryAssigner:
                     measured_upstream_relation_index=entry.get('upstream_relation_index')))
             if choices:
                 return min(choices,key=lambda item:item['cost'])
-            if component.get('category') in {'ground','Circle','T-shape'}:
+            if component.get('category') in (SYMBOL_ENDPOINT_CATEGORIES | {'ground'}):
                 return None
         polygon = component.get("segmentation") or []
         boundary_source = "mask"
@@ -934,7 +937,7 @@ class PinBoundaryAssigner:
                                 if other['id']==terminal_id or other.get('branch_id')!=terminal.get('branch_id'):
                                     continue
                                 for symbol in valid_components:
-                                    if symbol.get('category') not in {'Circle','arrow'}:
+                                    if symbol.get('category') not in (CIRCLE_CATEGORIES | {'arrow'}):
                                         continue
                                     sm=self._candidate_cost(other['point'],other.get('tangent',(0,0)),symbol)
                                     if sm and sm['distance']<=3:
@@ -944,7 +947,7 @@ class PinBoundaryAssigner:
                                 component_bbox=component['bbox'],reason='pin_annotation_without_external_wire',
                                 upstream_relation_index=port['relation_index'],external_wire_samples=evidence))
                             continue
-                if (source_signal is not None and component.get('category') in self.FIXED_TWO_PIN|{'Circle'}
+                if (source_signal is not None and component.get('category') in self.FIXED_TWO_PIN|CIRCLE_CATEGORIES
                         and meta['distance']>=3):
                     # 距离/方向只生成候选，不能证明导通。普通器件和端子
                     # 跨越 >=3px 的投影走廊必须有原图墨迹，防止加号/文字
@@ -1099,7 +1102,7 @@ class PinBoundaryAssigner:
             owned=[tid for tid in net['terminal_ids'] if assignments.get(tid)]
             if len(owned)!=1:continue
             tid=owned[0];a=assignments[tid]
-            if a['data'].get('category')!='Circle':continue
+            if a['data'].get('category') not in CIRCLE_CATEGORIES:continue
             box=a['data']['bbox']
             points=[q for bid in net.get('branch_ids',[]) for q in branch_map.get(bid,{}).get('path',[])]
             ring=False
@@ -1177,7 +1180,7 @@ class PinBoundaryAssigner:
         additions=[]
         next_id=max(terminal_by_id,default=-1)+1
         for terminal_id, assignment in list(assignments.items()):
-            if not assignment or assignment['data'].get('category') not in {'arrow','Circle'}:
+            if not assignment or assignment['data'].get('category') not in (CIRCLE_CATEGORIES | {'arrow'}):
                 continue
             terminal=terminal_by_id[terminal_id]
             ax1,ay1,ax2,ay2=assignment['data']['bbox']
@@ -1201,7 +1204,7 @@ class PinBoundaryAssigner:
                 for relation in topology.get('pin_relations',[]):
                     box=relation.get('pin_no_bbox') or relation.get('pin_name_bbox')
                     same_side=relation.get('side')==meta['boundary_side']
-                    if box and not relation.get('side') and assignment['data']['category']=='Circle':
+                    if box and not relation.get('side') and assignment['data']['category'] in CIRCLE_CATEGORIES:
                         normal_axis=0 if axis==1 else 1
                         edge=meta['anchor_point'][normal_axis]
                         normal_distance=max(box[normal_axis]-edge,edge-box[normal_axis+2],0)
@@ -1228,7 +1231,7 @@ class PinBoundaryAssigner:
                     witness.update(accepted=True, original_boundary_marker=marker_witness)
                 # 空心端子位于芯片边界上，检测框可能重叠；必须同时有孔洞、
                 # 原语义行和符号外侧真实引线，不能仅凭 Circle 类别共享接触。
-                if (not witness['accepted'] and assignment['data']['category']=='Circle'
+                if (not witness['accepted'] and assignment['data']['category'] in CIRCLE_CATEGORIES
                         and gap==0 and row_verified and witness['external_stem_samples']>=4
                         and hollow_terminal_witness(source_image,meta['anchor_point'])):
                     witness['accepted']=True

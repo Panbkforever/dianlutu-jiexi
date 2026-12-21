@@ -7,6 +7,9 @@ never joined. The same evidence is used by input erasure and skeleton guards.
 """
 from __future__ import annotations
 
+from endpoint_categories import (ENDPOINT_CATEGORIES as SYMBOL_ENDPOINT_CATEGORIES, CIRCLE_CATEGORIES)
+
+
 import cv2
 import numpy as np
 from .drawing_ports import inline_marker
@@ -14,7 +17,7 @@ from .drawing_ports import inline_marker
 
 TWO_PIN = {'resistor', 'capacitor', 'inductor', 'diode', 'zener_diode', 'fuse',
            'motor', 'varistor', 'mov'}
-TERMINAL_SYMBOLS = {'ground', 'Circle', 'T-shape'}
+TERMINAL_SYMBOLS = SYMBOL_ENDPOINT_CATEGORIES | {'ground'}
 
 
 def _terminal_side_branches(ink, raw, preserved, decisions):
@@ -86,7 +89,7 @@ def _thin_runs(ink, raw, category, bbox, max_width_px=5, exterior_px=24, blocked
     x1, y1, x2, y2 = int(xx.min()), int(yy.min()), int(xx.max()), int(yy.max())
     width, height = x2-x1+1, y2-y1+1
     ring_body = np.zeros_like(raw)
-    if category == 'Circle':
+    if category in CIRCLE_CATEGORIES:
         # The empty ring is a symbol body. Its curved sides are not straight
         # terminal leads, even when an oversized detection box contains them.
         roi = ((~ink[y1:y2+1, x1:x2+1]).astype(np.uint8)*255)
@@ -171,7 +174,7 @@ def _thin_runs(ink, raw, category, bbox, max_width_px=5, exterior_px=24, blocked
                     # ground/arrow tips cannot authorize such an opening.
                     preceding = next((s for s in samples if s[0] == min(offsets)-1), None)
                     attached = bool(preceding and preceding[1] and not preceding[2])
-                    if category not in {'capacitor', 'Circle'} or not attached:
+                    if category not in (CIRCLE_CATEGORIES | {'capacitor'}) or not attached:
                         continue
                 if min(offsets) > 0:
                     continue
@@ -179,7 +182,7 @@ def _thin_runs(ink, raw, category, bbox, max_width_px=5, exterior_px=24, blocked
                 if not any(raw[y,x] for x,y in pixels):
                     continue
                 visible = [ps for _, ps, _ in run if any(not ring_body[y,x] for x,y in ps)]
-                if category == 'Circle' and len(visible) < 3:
+                if category in CIRCLE_CATEGORIES and len(visible) < 3:
                     continue
                 if not visible:
                     continue
@@ -200,7 +203,7 @@ def _thin_runs(ink, raw, category, bbox, max_width_px=5, exterior_px=24, blocked
         # A two-terminal symbol has one entry per normal side. Separate short
         # runs near a curved plate/zigzag are glyph strokes, not extra ports.
         if category in TERMINAL_SYMBOLS:
-            if category == 'Circle':
+            if category in CIRCLE_CATEGORIES:
                 # A circle with real arms on both sides is an inline pin/port
                 # glyph. Its through-connection semantics belong to topology;
                 # moving just one endpoint would change the existing network.

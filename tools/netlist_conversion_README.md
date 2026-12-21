@@ -1,6 +1,6 @@
 # 网表转换模块
 
-本文依据 AutoDL 项目 `/root/autodl-tmp/pcb_extract_copy/tools/convert_existing_netlist.py` 编写。核对日期：2026-12-18；脚本 SHA-256：`008a4ea5adcd9d28c3b72250828d75272ae112d03c533bd227cce80bb32babab`；审计记录中的规则版本为 `20261218.v25_no_target_category`。脚本变化后应重新核对本文。
+本文依据 AutoDL 项目 `/root/autodl-tmp/pcb_extract_copy/tools/convert_existing_netlist.py` 编写。核对日期：2026-12-18；脚本 SHA-256：`555df48029c55bcc157e2c83d3543e2fba5cfdc724ad43d1617bfedb70dd15f2`；审计记录中的规则版本为 `20261218.v25_endpoint12`。脚本变化后应重新核对本文。
 
 ## 职责与输入
 
@@ -183,3 +183,11 @@ T-shape 和 Circle 使用相同判类规则：电源关键词或电压格式对�
 |`two_connector`|两连接器|`J`|
 |`variable_capacitor`|可变电容|`C`|
 |`zener_diode`|齐纳二极管|`D`|
+
+## 12类端点模型兼容
+
+runs/endDetect/best.pt 的12个类别为 bidirectional、circles、coil、diamond、node、port、rectangle、square、t_shapes、terminal、triangle、y_branch。所有类别统一按原 Circle/T-shape 端点规则处理，不把 node 自动改成导线连接点，也不把 coil 改成器件电感或把 bidirectional 改成器件分割模型的 arrow 类别。
+
+检测按权重内的类别名称识别，不固定0/1编号。端点JSON的 endpoints 保存全部检测，by_class 和 class_counts 保存各类别结果及统计；t_shapes/circles 旧字段仍保留兼容。主流程、源网表和调试结果保留12个原始类别名称。circles沿用圆形掩码/空心符号几何规则；其他类别走原有通用端点框路径。
+
+12类全部参与端点文字绑定、单端点接触归属和现有源网表组装。目标网表按原端点规则由已有文本及连接证据输出电源、接地或网络名称，保留当前目标格式不含category的约定；原始检测类别保存在源网表和转换审计中。未改变电源关键词、取名方法、引脚和线路转换算法；置信度0.25、IoU0.45不变。

@@ -6,6 +6,14 @@
 """
 from __future__ import annotations
 
+import sys as _endpoint_sys
+from pathlib import Path as _EndpointPath
+_endpoint_root = str(_EndpointPath(__file__).resolve().parents[1])
+if _endpoint_root not in _endpoint_sys.path:
+    _endpoint_sys.path.insert(0, _endpoint_root)
+from endpoint_categories import (ENDPOINT_CATEGORIES as SYMBOL_ENDPOINT_CATEGORIES, CIRCLE_CATEGORIES)
+
+
 import argparse
 import heapq
 from html import escape
@@ -753,12 +761,12 @@ class NetlistVisualizer:
                 canvas.line([a, (cx, cy-6)])
             for offset, half in ((-6, 15), (0, 10), (6, 5)):
                 canvas.line([(cx-half, cy+offset), (cx+half, cy+offset)])
-        elif category in ('arrow', 'T-shape', 'Circle'):
+        elif category in (SYMBOL_ENDPOINT_CATEGORIES | {'arrow'}):
             for _, a in contacts:
                 canvas.line([a, (cx, cy)])
-            if category == 'Circle':
+            if category in CIRCLE_CATEGORIES:
                 canvas.circle((cx, cy), max(4, min(x2-x1, y2-y1)/2))
-            elif category == 'T-shape':
+            elif category in SYMBOL_ENDPOINT_CATEGORIES:
                 canvas.line([(x1, cy), (x2, cy)])
             else:
                 # 箭头朝向只从接触位置确定，不赋予电流方向或输入输出语义。

@@ -5,6 +5,9 @@
 """
 from __future__ import annotations
 
+from endpoint_categories import (ENDPOINT_CATEGORIES as SYMBOL_ENDPOINT_CATEGORIES)
+
+
 from dataclasses import dataclass, field
 import re
 import unicodedata
@@ -68,7 +71,7 @@ def consumes_value_slot(features: TextFeatures | None, category: str | None, rol
     的电压等文本属于名称，不占普通器件数值槽；纯位号不因含数字计数。
     本函数不修改OCR、拆框或决定归属，未提供解析特征时按value角色约束。
     """
-    if category in {'Circle', 'T-shape', 'arrow', 'double_arrow', 'ground'}:
+    if category in (SYMBOL_ENDPOINT_CATEGORIES | {'arrow', 'double_arrow', 'ground'}):
         return False
     if features is not None and features.dimension == 'tolerance':
         return False
@@ -344,7 +347,7 @@ def resolved_text_parts(record: dict, features: TextFeatures, category: str, sel
     只有与器件类型相符的位号及已确认参数、属性进入输出，未拆解时保留整框。
     """
     raw = str(record.get('text', ''))
-    if category in {'Circle', 'T-shape', 'arrow', 'ground'}:
+    if category in (SYMBOL_ENDPOINT_CATEGORIES | {'arrow', 'ground'}):
         role = 'terminal_name' if category == 'arrow' else selected_role
         return [role], [dict(text=raw, role=role, span=[0, len(raw)])]
     parts = [dict(p) for p in features.text_parts
