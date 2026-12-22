@@ -42,6 +42,12 @@ _ZERO_AS_O_IN_OHM = re.compile(
 
 _LEADING_VALUE_PUNCTUATION = re.compile(r"^[\s:;|]+(?=\d)")
 _TRAILING_COMPONENT_NOISE = re.compile(r"^(?P<label>MOV|TVS|FUSE)\$$", re.IGNORECASE)
+# 仅匹配整条数值加重复 p 的电容单位；允许小数、科学计数法及单位前空白。
+# 调用位置位于芯片外部分支，不改动芯片名称或包含 ppf 的普通字符串。
+_EXTERNAL_DUPLICATE_PF = re.compile(
+    r"(?P<value>[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*ppf",
+    re.IGNORECASE,
+)
 _COMMON_PIN_CANONICAL = {
     name.upper(): name.upper()
     for name in OCR_CANDIDATE_LEXICON["common_pin_names"]
@@ -297,6 +303,10 @@ def apply_context_text_filters(
         }
 
     value = value.strip()
+    duplicate_pf = _EXTERNAL_DUPLICATE_PF.fullmatch(value)
+    if duplicate_pf:
+        value = f"{duplicate_pf.group('value')}pF"
+        mark("external_filter:duplicate_p_in_pF")
     # 先完成箭头、边界噪声和空白清理，再匹配外部文本的精确替换规则。
     replacement = _EXTERNAL_EXACT_TEXT_REPLACEMENTS.get(value)
     if replacement is not None:

@@ -233,6 +233,70 @@ def _thin_runs(ink, raw, category, bbox, max_width_px=5, exterior_px=24, blocked
     return kept, records
 
 
+def _independent_guard_passages(ink, body, guard, chip_guard):
+    """放行外扩保护区误遮的独立直线，返回放行掩膜及原图证据。
+
+    输入为原图墨迹、实际器件主体、外扩保护区和芯片保护区；仅检查主体外
+    原先连续的水平或竖直线。不要求线路连接当前器件，适用于贴近符号的旁路。
+    两侧各至少 9px 已露出直线，线宽最多 3px，遮挡长度最多 24px；这些像素
+    阈值沿用既有细线/短局部区尺度，并增加双侧证据以排除符号笔画。短线或
+    转角不满足时保持保护；不放行主体、芯片保护区、交叉口或真实空白。
+    """
+    opening = np.zeros_like(guard)
+    records = []
+    exterior_px, max_width_px, max_hidden_px = 9, 3, 24
+    for horizontal in (True, False):
+        kernel = (1, 2*exterior_px+1) if horizontal else (2*exterior_px+1, 1)
+        straight = cv2.morphologyEx(ink.astype(np.uint8), cv2.MORPH_OPEN,
+                                   np.ones(kernel, np.uint8))
+        eligible = (straight > 0) & (body == 0) & (chip_guard == 0)
+        e = eligible if horizontal else eligible.T
+        g = guard if horizontal else guard.T
+        original = ink if horizontal else ink.T
+        out = opening if horizontal else opening.T
+        perpendicular = cv2.morphologyEx(ink.astype(np.uint8), cv2.MORPH_OPEN,
+            np.ones((12, 1) if horizontal else (1, 12), np.uint8))
+        perpendicular = perpendicular if horizontal else perpendicular.T
+        for row in np.flatnonzero(np.any(e & (g > 0), axis=1)):
+            hidden = np.flatnonzero(e[row] & (g[row] > 0))
+            cuts = np.where(np.diff(hidden) > 1)[0]+1
+            for run in np.split(hidden, cuts):
+                a, b = int(run[0]), int(run[-1])
+                if a < exterior_px or b+exterior_px >= e.shape[1] or b-a+1 > max_hidden_px:
+                    continue
+                if not (np.all(e[row, a-exterior_px:a]) and
+                        np.all(g[row, a-exterior_px:a] == 0) and
+                        np.all(e[row, b+1:b+1+exterior_px]) and
+                        np.all(g[row, b+1:b+1+exterior_px] == 0)):
+                    continue
+                # 独立垂直长线可能形成交叉口，交给已有交叉证据规则处理。
+                if np.any(perpendicular[row, a-2:b+3]):
+                    continue
+                widths = []
+                for col in range(a-1, b+2):
+                    width = 1
+                    for direction in (-1, 1):
+                        for offset in range(1, max_width_px+1):
+                            yy = row+direction*offset
+                            if not 0 <= yy < original.shape[0] or not original[yy, col]:
+                                break
+                            width += 1
+                    widths.append(width)
+                if max(widths) > max_width_px:
+                    continue
+                out[row, a:b+1] = 255
+                records.append({
+                    'source': 'continuous_original_independent_straight_wire',
+                    'start': [a, int(row)] if horizontal else [int(row), a],
+                    'end': [b, int(row)] if horizontal else [int(row), b],
+                    'orientation': 'H' if horizontal else 'V',
+                    'exterior_px_per_side': exterior_px,
+                    'max_width_px': max(widths),
+                    'opened_guard_pixels': b-a+1,
+                })
+    return opening, records
+
+
 def build_wire_preserving_masks(source_image, components, shape=None,
                                component_margin=0, chip_margin=False):
     """Return body mask, expanded guard, retained ink and auditable decisions."""
@@ -336,6 +400,12 @@ def build_wire_preserving_masks(source_image, components, shape=None,
                         opening[row,a:b+1]=255
         bus_opening[(body > 0) | (chip_guard > 0)] = 0
         guard[bus_opening > 0] = 0
+    independent_opening = np.zeros_like(body)
+    independent_records = []
+    if ink is not None and margin:
+        independent_opening, independent_records = _independent_guard_passages(
+            ink, body, guard, chip_guard)
+        guard[independent_opening > 0] = 0
     # Keep the assignment evidence consistent with the pixels that survived
     # overlapping bodies and the chip guard, rather than exposing blocked ports.
     for record in records:
@@ -347,5 +417,7 @@ def build_wire_preserving_masks(source_image, components, shape=None,
     return body, guard, leads, {'source': 'original_image_boundary_runs',
         'raw_mask_pixels_sum': raw_pixels, 'retained_ink_pixels': int(np.count_nonzero(leads)),
         'measured_lead_bus_guard_opening_pixels': int(np.count_nonzero(bus_opening)),
+        'independent_wire_guard_opening_pixels': int(np.count_nonzero(independent_opening)),
+        'independent_wire_guard_passages': independent_records,
         'component_leads': records,
         'inline_markers': [p for c in components or [] if (p := inline_marker(source_image,c,components))]}
